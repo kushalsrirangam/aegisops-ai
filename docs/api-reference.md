@@ -14,3 +14,5 @@ Base path: `/api/v1`. Interactive schemas are available at `/docs`.
 | Metrics | `GET /metrics/summary` |
 
 Requests with invalid fields return 422, missing resources 404, repeated decisions or investigations pending approval 409. Local authentication and role checks are enabled, but SSO and MFA remain future work; keep the demo local.
+
+In demo mode, provide `evidence.logs` as an ordered list of log lines and optionally `evidence.error_rate` as a number from 0 to 1 when creating an incident. The seeded example includes both. A new incident without supporting logs escalates rather than inheriting synthetic telemetry from another incident.

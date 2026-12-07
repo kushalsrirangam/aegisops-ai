@@ -46,6 +46,13 @@ def test_roles_and_reviewer_identity(client, db):
             "title": "Checkout HTTP 500",
             "description": "Missing database column after deployment",
             "service": "checkout-api",
+            "evidence": {
+                "logs": [
+                    "deploy v2.4.1 completed",
+                    "DatabaseError: column customer_tier does not exist",
+                    "migration add_customer_tier pending",
+                ]
+            },
         },
     )
     assert response.status_code == 201

@@ -142,6 +142,7 @@ def test_incident_api_and_decisions(client):
             "title": "Checkout returns 500",
             "description": "Requests fail after deployment with missing column",
             "service": "checkout-api",
+            "evidence": {"logs": SAMPLE["logs"], "error_rate": 0.37},
         },
     )
     assert created.status_code == 201
@@ -179,6 +180,7 @@ def test_rejection_and_validation_errors(client):
             "title": "Payments returns 500",
             "description": "New release causes server errors",
             "service": "payments",
+            "evidence": {"logs": SAMPLE["logs"], "error_rate": 0.37},
         },
     ).json()
     proposal_id = client.post(f"/api/v1/incidents/{created['id']}/analyze").json()["proposal_id"]
@@ -188,7 +190,7 @@ def test_rejection_and_validation_errors(client):
     assert rejected.json()["status"] == "rejected"
 
 
-def test_explicit_empty_logs_do_not_use_synthetic_cloud_logs(client):
+def test_explicit_empty_logs_escalate(client):
     created = client.post(
         "/api/v1/incidents",
         json={
@@ -201,5 +203,22 @@ def test_explicit_empty_logs_do_not_use_synthetic_cloud_logs(client):
     analyzed = client.post(f"/api/v1/incidents/{created['id']}/analyze")
     assert analyzed.status_code == 200
     assert analyzed.json()["status"] == "escalated"
+    run = client.get(f"/api/v1/agents/runs/{analyzed.json()['run_id']}").json()
+    assert run["steps"][1]["result"]["evidence"] == []
+
+
+def test_new_incident_without_evidence_escalates_instead_of_inventing_logs(client):
+    created = client.post(
+        "/api/v1/incidents",
+        json={
+            "title": "Unknown payments outage",
+            "description": "No telemetry has been attached to this incident",
+            "service": "payments-api",
+        },
+    ).json()
+    analyzed = client.post(f"/api/v1/incidents/{created['id']}/analyze")
+    assert analyzed.status_code == 200
+    assert analyzed.json()["status"] == "escalated"
+    assert analyzed.json()["proposal_id"] is None
     run = client.get(f"/api/v1/agents/runs/{analyzed.json()['run_id']}").json()
     assert run["steps"][1]["result"]["evidence"] == []

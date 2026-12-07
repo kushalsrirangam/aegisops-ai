@@ -7,7 +7,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.integrations.aws.provider import CloudWatchProvider, MockCloudProvider
+from app.integrations.aws.provider import CloudWatchProvider
 from app.models.entities import (
     AgentRun,
     AgentStep,
@@ -67,7 +67,7 @@ def analyze(db: Session, incident_id: int) -> AgentRun:
         raise HTTPException(409, "Only open incidents can be analyzed")
     settings = get_settings()
     cloud = (
-        MockCloudProvider()
+        None
         if incident.mode == "demo"
         else CloudWatchProvider(
             settings.aws_region,
@@ -77,7 +77,8 @@ def analyze(db: Session, incident_id: int) -> AgentRun:
         )
     )
     try:
-        logs = (
+        # Demo evidence must be attached to this incident; never invent signals for a new one.
+        logs = incident.evidence.get("logs", []) if cloud is None else (
             incident.evidence["logs"]
             if "logs" in incident.evidence
             else cloud.logs(incident.service)
@@ -85,9 +86,9 @@ def analyze(db: Session, incident_id: int) -> AgentRun:
         if "error_rate" in incident.evidence:
             rate = incident.evidence["error_rate"]
             metric_source = "incident evidence"
-        elif incident.mode == "demo":
-            rate = cloud.error_rate(incident.service)
-            metric_source = "simulated"
+        elif cloud is None:
+            rate = None
+            metric_source = "unavailable"
         elif settings.aws_error_rate_metric_namespace:
             rate = cloud.error_rate(incident.service)
             metric_source = "CloudWatch"

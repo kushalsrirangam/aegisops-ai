@@ -9,6 +9,7 @@ Cloud incident response often starts with scattered alerts, logs, deployment not
 - Creates and persists incidents, events, agent runs, steps, proposals, decisions, reports, and audit records.
 - Runs seven agent roles in a real LangGraph graph with conditional routing and a bounded execution limit.
 - Finds relevant runbook chunks with deterministic local embeddings; PostgreSQL uses pgvector cosine search.
+- Uses evidence attached to each demo incident; incidents without supporting logs escalate instead of receiving a fabricated diagnosis.
 - Pauses LangGraph after security review, saves a PostgreSQL checkpoint, and resumes after a human approval or rejection.
 - Displays evidence, citations, trace steps, proposal risk, and a clearly labeled simulated outcome. Bedrock approvals remain marked `needs_verification` until an operator checks real recovery.
 - Optionally asks Claude through Amazon Bedrock for a structured root-cause hypothesis based on supplied evidence or read-only CloudWatch logs.
@@ -21,7 +22,7 @@ flowchart LR
   API --> DB[(PostgreSQL + pgvector)]
   API --> G[LangGraph workflow]
   G --> R[Runbook retrieval]
-  G --> M[Mock observations]
+  G --> M[Evidence attached to demo incidents]
   G -. optional .-> AWS[CloudWatch + Bedrock]
   API --> A[Approval and audit records]
 ```
@@ -115,17 +116,27 @@ Vite proxies `/api` to `localhost:8000`. For a standalone frontend production bu
 
 ## Sample API requests
 
-```bash
-curl http://localhost:8000/api/v1/incidents
-curl -X POST http://localhost:8000/api/v1/incidents/1/analyze
-curl http://localhost:8000/api/v1/agents/runs/1
-curl http://localhost:8000/api/v1/incidents/1/proposal
-curl -X POST http://localhost:8000/api/v1/approvals/1/approve \
-  -H 'Content-Type: application/json' -d '{"actor":"local-operator","reason":"Reviewed runbook"}'
-curl http://localhost:8000/api/v1/incidents/1/report
+Create a local admin account as described above, then run this PowerShell example. It prompts for the password, signs in, creates a separate demo incident, and follows that incident through review and report. API routes other than health and login require the bearer token.
+
+```powershell
+$email = 'you@example.com' # Replace with your local admin email.
+$securePassword = Read-Host 'Local admin password' -AsSecureString
+$credential = New-Object System.Management.Automation.PSCredential($email, $securePassword)
+$base = 'http://localhost:8000/api/v1'
+$login = Invoke-RestMethod -Method Post -Uri "$base/auth/login" -ContentType 'application/json' -Body (@{ email = $email; password = $credential.GetNetworkCredential().Password } | ConvertTo-Json)
+$headers = @{ Authorization = "Bearer $($login.access_token)" }
+$evidence = @{ logs = @('10:02 deploy v2.4.1 completed', '10:04 DatabaseError: column customer_tier does not exist', '10:05 migration add_customer_tier pending'); error_rate = 0.37 }
+$incident = Invoke-RestMethod -Method Post -Uri "$base/incidents" -Headers $headers -ContentType 'application/json' -Body (@{ title = 'Checkout API returns HTTP 500'; description = 'Database column is missing after the checkout deployment'; service = 'checkout-api'; evidence = $evidence } | ConvertTo-Json -Depth 5)
+$analysis = Invoke-RestMethod -Method Post -Uri "$base/incidents/$($incident.id)/analyze" -Headers $headers
+$analysis # Confirm status is awaiting_approval and proposal_id is present.
+Invoke-RestMethod -Uri "$base/agents/runs/$($analysis.run_id)" -Headers $headers
+Invoke-RestMethod -Uri "$base/incidents/$($incident.id)/proposal" -Headers $headers
+Invoke-RestMethod -Method Post -Uri "$base/approvals/$($analysis.proposal_id)/approve" -Headers $headers -ContentType 'application/json' -Body (@{ reason = 'Reviewed the simulated proposal' } | ConvertTo-Json)
+Invoke-RestMethod -Uri "$base/incidents/$($incident.id)/report" -Headers $headers
+Invoke-RestMethod -Method Post -Uri "$base/auth/logout" -Headers $headers
 ```
 
-Use `/reject` instead of `/approve` for the rejection path. The API also supports incident filters and pagination, runbook ingestion and search, timeline, agent catalog, and summary metrics. See [API reference](docs/api-reference.md) or Swagger for schemas.
+Use `/reject` instead of `/approve` to exercise rejection on a new incident. The server records the signed-in reviewer as the decision actor; clients cannot choose another actor. The API also supports incident filters and pagination, runbook ingestion and search, timeline, agent catalog, and summary metrics. See [API reference](docs/api-reference.md) or Swagger for schemas.
 
 ## Tests and evaluation
 

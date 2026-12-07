@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, select, text
 from sqlalchemy.orm import Session
 
-from app.core.auth import create_user, issue_session
+from app.core.auth import create_user
 from app.core.db import get_db
 from app.core.login_throttle import ACCOUNT_FAILURE_LIMIT, authenticate
 from app.main import app
@@ -36,13 +36,20 @@ def postgres_client():
     app.dependency_overrides[get_db] = override
     try:
         with TestClient(app) as client:
+            email = f"integration-{uuid4().hex}@example.test"
+            password = "strong-test-password"
             with Session(engine) as session:
-                user = create_user(
-                    session, f"integration-{uuid4().hex}@example.test", "strong-test-password", "admin"
-                )
-                token, _ = issue_session(session, user)
-            client.headers.update({"Authorization": f"Bearer {token}"})
+                create_user(session, email, password, "admin")
+            assert client.get("/api/v1/incidents").status_code == 401
+            login = client.post(
+                "/api/v1/auth/login", json={"email": email, "password": password}
+            )
+            assert login.status_code == 200, login.text
+            client.headers.update({"Authorization": f"Bearer {login.json()['access_token']}"})
+            assert client.get("/api/v1/auth/me").json() == {"email": email, "role": "admin"}
             yield client, engine
+            assert client.post("/api/v1/auth/logout").status_code == 200
+            assert client.get("/api/v1/incidents").status_code == 401
     finally:
         app.dependency_overrides.pop(get_db, None)
         engine.dispose()
@@ -54,6 +61,7 @@ def postgres_client():
 def test_postgres_workflow(postgres_client, decision, expected_status):
     client, engine = postgres_client
     token = uuid4().hex
+    marker = f"review{token}"
     source = f"integration/{token}/migration-runbook.md"
     with engine.connect() as connection:
         assert connection.scalar(text("SELECT 1 FROM pg_extension WHERE extname = 'vector'")) == 1
@@ -67,7 +75,8 @@ def test_postgres_workflow(postgres_client, decision, expected_status):
         "/api/v1/knowledge/documents",
         json={
             "title": "Checkout migration runbook",
-            "content": "Checkout database missing column customer_tier after deployment migration. "
+            "content": f"Checkout database missing column customer_tier after deployment migration. "
+                       f"{marker} {marker} {marker} {marker}. "
                        "Inspect the schema and apply the approved migration before retrying.",
             "source": source,
         },
@@ -77,7 +86,7 @@ def test_postgres_workflow(postgres_client, decision, expected_status):
 
     response = client.get(
         "/api/v1/knowledge/search",
-        params={"q": "checkout database missing column customer_tier migration"},
+        params={"q": marker},
     )
     assert response.status_code == 200, response.text
     assert any(hit["source"] == source and hit["score"] > 0 for hit in response.json())
@@ -85,8 +94,8 @@ def test_postgres_workflow(postgres_client, decision, expected_status):
     response = client.post(
         "/api/v1/incidents",
         json={
-            "title": "Checkout missing column customer_tier",
-            "description": "Checkout requests fail after deployment migration",
+            "title": f"Checkout missing column customer_tier {marker}",
+            "description": f"Checkout requests fail after deployment migration {marker}",
             "service": f"checkout-{token[:8]}",
             "evidence": {
                 "logs": [

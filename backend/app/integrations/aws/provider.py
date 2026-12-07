@@ -12,18 +12,6 @@ class CloudProvider(Protocol):
     def error_rate(self, service: str) -> float: ...
 
 
-class MockCloudProvider:
-    def logs(self, service: str) -> list[str]:
-        return [
-            f"{service}: HTTP 500 after deploy v2.4.1",
-            "DatabaseError: column customer_tier does not exist",
-            "Migration 2026_10_22_add_customer_tier pending",
-        ]
-
-    def error_rate(self, service: str) -> float:
-        return 0.37
-
-
 class CloudWatchProvider:
     """Read-only calls. IAM policy is documented under infrastructure."""
 
